@@ -1,0 +1,12 @@
+__pycache__/
+*.py[cod]
+*.egg-info/
+.venv/
+venv/
+data/
+*.npz
+*.csv
+*.xlsx
+*.mat
+.DS_Store
+Thumbs.db
