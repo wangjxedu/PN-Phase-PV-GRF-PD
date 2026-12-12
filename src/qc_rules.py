@@ -165,11 +165,11 @@ def segment_and_filter_steps(
             if not passed:
                 continue
 
-            # Extract quiet unloaded margins outside the contact window
+            # Extract quiet unloaded margins outside the contact window (6 samples/side: [t_on-8, t_on-2) and [t_off+2, t_off+8))
             pre_a = max(0, s_idx - cfg.margin_outer_samples)
-            pre_b = max(0, s_idx - cfg.margin_inner_samples + 1)
+            pre_b = max(0, s_idx - cfg.margin_inner_samples)
             post_a = min(n_total, e_idx + cfg.margin_inner_samples)
-            post_b = min(n_total, e_idx + cfg.margin_outer_samples + 1)
+            post_b = min(n_total, e_idx + cfg.margin_outer_samples)
             margin_fx_bw = np.concatenate([
                 plate[pre_a:pre_b, 0] / bw,
                 plate[post_a:post_b, 0] / bw,
