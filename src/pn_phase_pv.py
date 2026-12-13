@@ -36,10 +36,10 @@ def estimate_unloaded_fx_offset(
     steps: List[Dict[str, object]],
     strict_quiet_fz_n: Optional[float] = None,
 ) -> Dict[str, float]:
-    """Estimate per-foot static ML electronic baseline strictly from quiet unloaded margins."""
+    """Estimate per-foot static ML electronic baseline via two-level median (step margin median -> per-foot median)."""
     offsets: Dict[str, float] = {}
     for side in ("L", "R"):
-        vals: List[np.ndarray] = []
+        step_medians: List[float] = []
         for st in steps:
             if st["side"] != side:
                 continue
@@ -48,10 +48,10 @@ def estimate_unloaded_fx_offset(
             if strict_quiet_fz_n is not None:
                 mask = np.abs(m_fz) <= strict_quiet_fz_n
                 if np.any(mask):
-                    vals.append(m_fx[mask])
+                    step_medians.append(float(np.median(m_fx[mask])))
             elif len(m_fx) > 0:
-                vals.append(m_fx)
-        offsets[side] = float(np.median(np.concatenate(vals))) if vals else 0.0
+                step_medians.append(float(np.median(m_fx)))
+        offsets[side] = float(np.median(step_medians)) if step_medians else 0.0
     return offsets
 
 
