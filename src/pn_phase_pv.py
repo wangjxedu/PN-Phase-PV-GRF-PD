@@ -4,7 +4,7 @@ Implements:
   - True quiet unloaded-margin baseline estimation (pre/post-contact outside 20 N window)
   - Bidirectional AP progression alignment (Eq. 2)
   - Polarity-invariant mediolateral magnitude |Fx - delta_unld| (Eq. 3)
-  - Per-foot 15-bin phase-normalized Median & IQR averaged equally across L/R -> 90-feature vector (Eq. 4)
+  - Per-plate 15-bin phase-normalized Median & IQR averaged equally across L/R plates -> 90-feature vector (Eq. 4)
   - Horizontal-plane yaw rotation helper (±5 deg / ±10 deg)
   - Classical vertical/AP/ML scalar extraction for multivariable OLS & baseline benchmarks
 """
@@ -36,7 +36,7 @@ def estimate_unloaded_fx_offset(
     steps: List[Dict[str, object]],
     strict_quiet_fz_n: Optional[float] = None,
 ) -> Dict[str, float]:
-    """Estimate per-foot static ML electronic baseline via two-level median (step margin median -> per-foot median)."""
+    """Estimate per-plate static ML electronic baseline via two-level median (step margin median -> per-plate median)."""
     offsets: Dict[str, float] = {}
     for side in ("L", "R"):
         step_medians: List[float] = []
@@ -140,7 +140,7 @@ def extract_pn_phase_pv(
     fy_med, fy_iqr = _per_foot_med_iqr("fy")
     fz_med, fz_iqr = _per_foot_med_iqr("fz")
 
-    # Eq. 4: 90-feature vector (per-foot Median & IQR averaged equally across L/R)
+    # Eq. 4: 90-feature vector (per-plate Median & IQR averaged equally across L/R plate channels)
     feat_90 = np.concatenate([fx_med, fx_iqr, fy_med, fy_iqr, fz_med, fz_iqr])
 
     # Table V direction-order-independent biomechanical summaries (exact bin slices)

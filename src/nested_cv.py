@@ -12,7 +12,7 @@ import numpy as np
 from sklearn.impute import SimpleImputer
 from sklearn.linear_model import LogisticRegression, Ridge
 from sklearn.metrics import average_precision_score, brier_score_loss, log_loss, roc_auc_score
-from sklearn.model_selection import StratifiedKFold
+from sklearn.model_selection import RepeatedStratifiedKFold, StratifiedKFold
 from sklearn.preprocessing import StandardScaler
 from sklearn.svm import SVC
 from sklearn.ensemble import RandomForestClassifier
@@ -36,11 +36,12 @@ def fit_normative_wscore(
 
     reg = Ridge(alpha=alpha).fit(C_hc, X_tr[hc_mask])
     hc_res = X_tr[hc_mask] - reg.predict(C_hc)
-    sigma = np.maximum(np.std(hc_res, axis=0, ddof=1), 1e-6)
+    sigma = np.maximum(np.std(hc_res, axis=0), 1e-6)
 
     W_tr = (X_tr - reg.predict(C_tr_s)) / sigma
     W_te = (X_te - reg.predict(C_te_s)) / sigma
-    return W_tr, W_te
+    w_sc = StandardScaler().fit(W_tr)
+    return w_sc.transform(W_tr), w_sc.transform(W_te)
 
 
 def compute_ece_5q(y_true: np.ndarray, y_prob: np.ndarray, n_bins: int = 5) -> float:
@@ -95,7 +96,7 @@ def compute_dca_curve(
 
 def _build_estimator(model_type: str, params: Dict[str, object], seed: int):
     if model_type == "l2_lr":
-        return LogisticRegression(C=float(params["C"]), max_iter=2000, solver="lbfgs", random_state=seed)
+        return LogisticRegression(C=float(params["C"]), max_iter=2000, solver="lbfgs")
     if model_type == "rbf_svm":
         return SVC(C=float(params["C"]), kernel="rbf", gamma="scale", probability=True, random_state=seed)
     if model_type == "rf":
@@ -104,7 +105,7 @@ def _build_estimator(model_type: str, params: Dict[str, object], seed: int):
             max_depth=params["max_depth"],
             min_samples_leaf=int(params["min_samples_leaf"]),
             random_state=seed,
-            n_jobs=-1,
+            n_jobs=1,
         )
     raise ValueError(f"Unsupported model_type: {model_type}")
 
@@ -134,7 +135,7 @@ def fit_predict_nested_cv(
     covariates: Optional[np.ndarray] = None,
     use_wscore: bool = False,
     target_spec: float = 0.90,
-    base_seed: int = 42,
+    base_seed: int = 2026,
 ) -> Dict[str, object]:
     """Run strict inner-fold repeated nested CV and fold-specific operating-point evaluation."""
     n = len(y)
@@ -145,68 +146,65 @@ def fit_predict_nested_cv(
     single_split_aucs: List[float] = []
 
     grid = _param_grid(model_type)
+    outer_cv = RepeatedStratifiedKFold(n_splits=n_splits, n_repeats=n_repeats, random_state=base_seed)
+
+    for split_idx, (tr_idx, te_idx) in enumerate(outer_cv.split(X, strat_key)):
+        rep = split_idx // n_splits
+        fold_seed = 100 + split_idx
+        X_tr_raw, X_te_raw = X[tr_idx], X[te_idx]
+        y_tr = y[tr_idx]
+
+        # Inner 3-fold tuning minimizing binary log-loss
+        inner_cv = StratifiedKFold(n_splits=3, shuffle=True, random_state=fold_seed)
+        best_ll = np.inf
+        best_params = grid[0]
+        best_inner_oof = None
+
+        for params in grid:
+            inner_oof = np.zeros(len(tr_idx), dtype=float)
+            for itr, iva in inner_cv.split(X_tr_raw, y_tr):
+                imp = SimpleImputer(strategy="median").fit(X_tr_raw[itr])
+                X_itr = imp.transform(X_tr_raw[itr])
+                X_iva = imp.transform(X_tr_raw[iva])
+                if use_wscore and covariates is not None:
+                    X_itr, X_iva = fit_normative_wscore(
+                        X_itr, y_tr[itr], covariates[tr_idx][itr], X_iva, covariates[tr_idx][iva]
+                    )
+                else:
+                    sc = StandardScaler().fit(X_itr)
+                    X_itr, X_iva = sc.transform(X_itr), sc.transform(X_iva)
+                est = _build_estimator(model_type, params, seed=fold_seed)
+                est.fit(X_itr, y_tr[itr])
+                inner_oof[iva] = est.predict_proba(X_iva)[:, 1]
+            ll = float(log_loss(y_tr, np.clip(inner_oof, 1e-6, 1.0 - 1e-6)))
+            if ll < best_ll:
+                best_ll = ll
+                best_params = params
+                best_inner_oof = inner_oof
+
+        # Fold-specific specificity threshold calibrated strictly on inner-CV OOF controls
+        hc_inner = best_inner_oof[y_tr == 0]
+        thr = float(np.quantile(hc_inner, target_spec))
+        fold_thresholds.append(thr)
+
+        # Fit final outer-fold model with best hyperparameters
+        imp = SimpleImputer(strategy="median").fit(X_tr_raw)
+        X_tr = imp.transform(X_tr_raw)
+        X_te = imp.transform(X_te_raw)
+        if use_wscore and covariates is not None:
+            X_tr, X_te = fit_normative_wscore(X_tr, y_tr, covariates[tr_idx], X_te, covariates[te_idx])
+        else:
+            sc = StandardScaler().fit(X_tr)
+            X_tr, X_te = sc.transform(X_tr), sc.transform(X_te)
+
+        est = _build_estimator(model_type, best_params, seed=fold_seed)
+        est.fit(X_tr, y_tr)
+        probs = est.predict_proba(X_te)[:, 1]
+        oof_repeats[rep, te_idx] = probs
+        vote_repeats[rep, te_idx] = (probs >= thr).astype(int)
 
     for rep in range(n_repeats):
-        outer_cv = StratifiedKFold(n_splits=n_splits, shuffle=True, random_state=base_seed + rep * 100)
-        rep_probs = np.zeros(n, dtype=float)
-        rep_preds = np.zeros(n, dtype=int)
-
-        for fold_idx, (tr_idx, te_idx) in enumerate(outer_cv.split(X, strat_key)):
-            X_tr_raw, X_te_raw = X[tr_idx], X[te_idx]
-            y_tr = y[tr_idx]
-
-            # Inner 3-fold tuning minimizing binary log-loss
-            inner_cv = StratifiedKFold(n_splits=3, shuffle=True, random_state=base_seed + rep * 100 + fold_idx)
-            best_ll = np.inf
-            best_params = grid[0]
-            best_inner_oof = None
-
-            for params in grid:
-                inner_oof = np.zeros(len(tr_idx), dtype=float)
-                for itr, iva in inner_cv.split(X_tr_raw, y_tr):
-                    imp = SimpleImputer(strategy="median").fit(X_tr_raw[itr])
-                    X_itr = imp.transform(X_tr_raw[itr])
-                    X_iva = imp.transform(X_tr_raw[iva])
-                    if use_wscore and covariates is not None:
-                        X_itr, X_iva = fit_normative_wscore(
-                            X_itr, y_tr[itr], covariates[tr_idx][itr], X_iva, covariates[tr_idx][iva]
-                        )
-                    else:
-                        sc = StandardScaler().fit(X_itr)
-                        X_itr, X_iva = sc.transform(X_itr), sc.transform(X_iva)
-                    est = _build_estimator(model_type, params, seed=base_seed + rep * 10 + fold_idx)
-                    est.fit(X_itr, y_tr[itr])
-                    inner_oof[iva] = est.predict_proba(X_iva)[:, 1]
-                ll = float(log_loss(y_tr, np.clip(inner_oof, 1e-6, 1.0 - 1e-6)))
-                if ll < best_ll:
-                    best_ll = ll
-                    best_params = params
-                    best_inner_oof = inner_oof
-
-            # Fold-specific specificity threshold calibrated strictly on inner-CV OOF controls
-            hc_inner = best_inner_oof[y_tr == 0]
-            thr = float(np.quantile(hc_inner, target_spec))
-            fold_thresholds.append(thr)
-
-            # Fit final outer-fold model with best hyperparameters
-            imp = SimpleImputer(strategy="median").fit(X_tr_raw)
-            X_tr = imp.transform(X_tr_raw)
-            X_te = imp.transform(X_te_raw)
-            if use_wscore and covariates is not None:
-                X_tr, X_te = fit_normative_wscore(X_tr, y_tr, covariates[tr_idx], X_te, covariates[te_idx])
-            else:
-                sc = StandardScaler().fit(X_tr)
-                X_tr, X_te = sc.transform(X_tr), sc.transform(X_te)
-
-            est = _build_estimator(model_type, best_params, seed=base_seed + rep * 10 + fold_idx)
-            est.fit(X_tr, y_tr)
-            probs = est.predict_proba(X_te)[:, 1]
-            rep_probs[te_idx] = probs
-            rep_preds[te_idx] = (probs >= thr).astype(int)
-
-        oof_repeats[rep] = rep_probs
-        vote_repeats[rep] = rep_preds
-        single_split_aucs.append(float(roc_auc_score(y, rep_probs)))
+        single_split_aucs.append(float(roc_auc_score(y, oof_repeats[rep])))
 
     oof_mean = oof_repeats.mean(axis=0)
     mv_pred = (vote_repeats.mean(axis=0) >= 0.5).astype(int)
