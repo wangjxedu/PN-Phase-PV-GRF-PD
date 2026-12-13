@@ -4,7 +4,7 @@ Implements:
   - True quiet unloaded-margin baseline estimation (pre/post-contact outside 20 N window)
   - Bidirectional AP progression alignment (Eq. 2)
   - Polarity-invariant mediolateral magnitude |Fx - delta_unld| (Eq. 3)
-  - 15-bin phase-normalized Median & IQR aggregation -> 90-feature vector (Eq. 4)
+  - Per-foot 15-bin phase-normalized Median & IQR averaged equally across L/R -> 90-feature vector (Eq. 4)
   - Horizontal-plane yaw rotation helper (±5 deg / ±10 deg)
   - Classical vertical/AP/ML scalar extraction for multivariable OLS & baseline benchmarks
 """
@@ -80,12 +80,21 @@ def extract_pn_phase_pv(
         else {"L": 0.0, "R": 0.0}
     )
 
-    absfx_bins, fy_bins, fz_bins = [], [], []
-    fz_p1_list, fz_p2_list, fz_imp_list = [], [], []
-    fy_brk_list, fy_prp_list, dur_list = [], [], []
+    side_bins: Dict[str, Dict[str, List[np.ndarray]]] = {
+        "L": {"fx": [], "fy": [], "fz": []},
+        "R": {"fx": [], "fy": [], "fz": []},
+    }
+    side_scalars: Dict[str, Dict[str, List[float]]] = {
+        "L": {"dur": [], "fz_p1": [], "fz_p2": [], "fz_imp": [], "fy_brk": [], "fy_prp": []},
+        "R": {"dur": [], "fz_p1": [], "fz_p2": [], "fz_imp": [], "fy_brk": [], "fy_prp": []},
+    }
 
     for st in steps:
-        fx = np.asarray(st["fx_150_bw"], dtype=float) - offsets[str(st["side"])]
+        side = str(st["side"])
+        if side not in side_bins:
+            raise ValueError(f"Unsupported step side '{side}'; expected 'L' or 'R'.")
+
+        fx = np.asarray(st["fx_150_bw"], dtype=float) - offsets[side]
         fy = np.asarray(st["fy_150_bw"], dtype=float)
         fz = np.asarray(st["fz_150_bw"], dtype=float)
 
@@ -100,33 +109,38 @@ def extract_pn_phase_pv(
         abs_fx = np.abs(fx)
 
         # 15 equal phase bins (10 samples/bin for 150-point grid)
-        absfx_bins.append(abs_fx.reshape(n_bins, -1).mean(axis=1))
-        fy_bins.append(fy_aligned.reshape(n_bins, -1).mean(axis=1))
-        fz_bins.append(fz.reshape(n_bins, -1).mean(axis=1))
+        side_bins[side]["fx"].append(abs_fx.reshape(n_bins, -1).mean(axis=1))
+        side_bins[side]["fy"].append(fy_aligned.reshape(n_bins, -1).mean(axis=1))
+        side_bins[side]["fz"].append(fz.reshape(n_bins, -1).mean(axis=1))
 
         # Classical scalars for OLS biomechanical audit
         dur_s = float(st["dur_s"])
-        dur_list.append(dur_s)
-        fz_p1_list.append(float(np.max(fz[:68])))
-        fz_p2_list.append(float(np.max(fz[82:])))
-        fz_imp_list.append(float(np.mean(fz) * dur_s))
-        fy_brk_list.append(float(np.min(fy_aligned[:75])))
-        fy_prp_list.append(float(np.max(fy_aligned[75:])))
+        side_scalars[side]["dur"].append(dur_s)
+        side_scalars[side]["fz_p1"].append(float(np.max(fz[:68])))
+        side_scalars[side]["fz_p2"].append(float(np.max(fz[82:])))
+        side_scalars[side]["fz_imp"].append(float(np.mean(fz) * dur_s))
+        side_scalars[side]["fy_brk"].append(float(np.min(fy_aligned[:75])))
+        side_scalars[side]["fy_prp"].append(float(np.max(fy_aligned[75:])))
 
-    A_fx = np.vstack(absfx_bins)  # [K, 15]
-    A_fy = np.vstack(fy_bins)
-    A_fz = np.vstack(fz_bins)
+    active_sides = [s for s in ("L", "R") if len(side_bins[s]["fx"]) > 0]
 
-    def _med_iqr(mat: np.ndarray) -> Tuple[np.ndarray, np.ndarray]:
-        med = np.median(mat, axis=0)
-        q75, q25 = np.percentile(mat, [75, 25], axis=0)
-        return med, q75 - q25
+    def _per_foot_med_iqr(axis_key: str) -> Tuple[np.ndarray, np.ndarray]:
+        meds, iqrs = [], []
+        for s in active_sides:
+            mat = np.vstack(side_bins[s][axis_key])  # [K_s, 15]
+            meds.append(np.median(mat, axis=0))
+            q75, q25 = np.percentile(mat, [75, 25], axis=0)
+            iqrs.append(q75 - q25)
+        return np.mean(meds, axis=0), np.mean(iqrs, axis=0)
 
-    fx_med, fx_iqr = _med_iqr(A_fx)
-    fy_med, fy_iqr = _med_iqr(A_fy)
-    fz_med, fz_iqr = _med_iqr(A_fz)
+    def _per_foot_scalar_med(sc_key: str) -> float:
+        return float(np.mean([np.median(side_scalars[s][sc_key]) for s in active_sides]))
 
-    # Eq. 4: 90-feature vector
+    fx_med, fx_iqr = _per_foot_med_iqr("fx")
+    fy_med, fy_iqr = _per_foot_med_iqr("fy")
+    fz_med, fz_iqr = _per_foot_med_iqr("fz")
+
+    # Eq. 4: 90-feature vector (per-foot Median & IQR averaged equally across L/R)
     feat_90 = np.concatenate([fx_med, fx_iqr, fy_med, fy_iqr, fz_med, fz_iqr])
 
     # Table V direction-order-independent biomechanical summaries (exact bin slices)
@@ -144,12 +158,12 @@ def extract_pn_phase_pv(
         "absfx_early_med": early_med,
         "absfx_early_iqr": float(np.mean(fx_iqr[0:2])),
         "absfx_late_med": late_med,
-        "fy_braking_early": float(np.median(fy_brk_list)),
-        "fy_propulsion_late": float(np.median(fy_prp_list)),
-        "fz_p1_peak": float(np.median(fz_p1_list)),
-        "fz_p2_peak": float(np.median(fz_p2_list)),
-        "fz_impulse": float(np.median(fz_imp_list)),
-        "median_dur_s": float(np.median(dur_list)),
-        "unloaded_offset_abs_bw": float(np.mean([abs(offsets["L"]), abs(offsets["R"])])),
+        "fy_braking_early": float(np.mean(fy_med[1:3])),
+        "fy_propulsion_late": float(np.mean(fy_med[12:14])),
+        "fz_p1_peak": _per_foot_scalar_med("fz_p1"),
+        "fz_p2_peak": _per_foot_scalar_med("fz_p2"),
+        "fz_impulse": _per_foot_scalar_med("fz_imp"),
+        "median_dur_s": _per_foot_scalar_med("dur"),
+        "unloaded_offset_abs_bw": float(np.mean([abs(offsets[s]) for s in active_sides])),
     }
     return feat_90, biomech
