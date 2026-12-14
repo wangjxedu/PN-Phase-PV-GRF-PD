@@ -55,6 +55,23 @@ def estimate_unloaded_fx_offset(
     return offsets
 
 
+def estimate_clean_cadence(steps: List[Dict[str, object]]) -> float:
+    """Estimate inter-plate step cadence (steps/min) strictly from selected clean steps within each trial."""
+    by_trial: Dict[str, List[Dict[str, object]]] = {}
+    for st in steps:
+        tid = str(st.get("trial_id", "default"))
+        by_trial.setdefault(tid, []).append(st)
+    gaps: List[float] = []
+    for t_steps in by_trial.values():
+        ordered = sorted(t_steps, key=lambda x: float(x["t_on_s"]))
+        for i in range(len(ordered) - 1):
+            if ordered[i]["side"] != ordered[i + 1]["side"]:
+                dt = float(ordered[i + 1]["t_on_s"]) - float(ordered[i]["t_on_s"])
+                if 0.25 <= dt <= 1.00:
+                    gaps.append(dt)
+    return float(60.0 / np.median(gaps)) if len(gaps) >= 2 else float("nan")
+
+
 def extract_pn_phase_pv(
     steps: List[Dict[str, object]],
     n_bins: int = 15,

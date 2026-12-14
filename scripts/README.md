@@ -6,9 +6,9 @@ To run `run_benchmark_template.py` on an institutional dual force-plate archive 
 
 ```text
 <DATA_ROOT>/
-├── cohort_metadata.csv          # Columns: subject_id, is_pd, body_mass_kg, age, sex, height_cm, rate_2000, cadence
+├── cohort_metadata.csv          # Columns: subject_id, is_pd, body_mass_kg, age, sex, height_cm, rate_2000
 └── trials/
-    ├── <subject_id>_trial01.npz # Keys: plate_left [N, 3] (N), plate_right [N, 3] (N), fs_hz (100.0 after anti-alias resampling)
+    ├── <subject_id>_trial01.npz # Keys: plate_left [N, 3] (N), plate_right [N, 3] (N), fs_hz (100.0; 2,000 Hz anti-alias downsampled)
     └── ...
 ```
 

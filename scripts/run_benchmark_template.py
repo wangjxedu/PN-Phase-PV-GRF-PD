@@ -11,7 +11,7 @@ REPO_ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(REPO_ROOT))
 
 from src.qc_rules import QCConfig, segment_and_filter_steps
-from src.pn_phase_pv import extract_pn_phase_pv, get_feature_names
+from src.pn_phase_pv import estimate_clean_cadence, extract_pn_phase_pv, get_feature_names
 from src.nested_cv import fit_predict_nested_cv
 from src.biomechanics_ols import run_multivariable_ols_audit
 
@@ -32,9 +32,17 @@ def main() -> None:
         mass_kg = float(row["body_mass_kg"])
         trial_files = sorted((args.data_root / "trials").glob(f"{sid}_*.npz"))
         subj_steps = []
+        seen_fp = set()
         for tf in trial_files:
             d = np.load(tf)
-            subj_steps.extend(segment_and_filter_steps(d["plate_left"], d["plate_right"], mass_kg, cfg=cfg))
+            for st in segment_and_filter_steps(d["plate_left"], d["plate_right"], mass_kg, cfg=cfg):
+                fp = st.get("phase_fp")
+                if fp is not None and fp in seen_fp:
+                    continue
+                if fp is not None:
+                    seen_fp.add(fp)
+                st["trial_id"] = tf.stem
+                subj_steps.append(st)
 
         left_steps = [s for s in subj_steps if s["side"] == "L"]
         right_steps = [s for s in subj_steps if s["side"] == "R"]
@@ -43,6 +51,7 @@ def main() -> None:
 
         selected = left_steps[: args.min_steps_per_side] + right_steps[: args.min_steps_per_side]
         feat_90, bio = extract_pn_phase_pv(selected, zero_mode="unloaded")
+        bio["clean_cadence_spm"] = estimate_clean_cadence(selected)
         X_rows.append(feat_90)
         bio_rows.append(bio)
         valid_meta.append(row.to_dict())
@@ -52,6 +61,7 @@ def main() -> None:
     df_bio = pd.DataFrame(bio_rows).reset_index(drop=True)
     df_all = pd.concat([df_meta, df_bio], axis=1)
     df_all["dur_s"] = df_all["median_dur_s"]
+    df_all["cadence"] = df_all["clean_cadence_spm"]
 
     y = df_all["is_pd"].to_numpy(dtype=int)
     strata = df_all["rate_2000"].to_numpy(dtype=int)
@@ -62,6 +72,7 @@ def main() -> None:
     for name, cols, mtype, use_w in [
         ("PN-Phase-PV (|Fx|) + RBF-SVM (90f)", slice(0, 90), "rbf_svm", False),
         ("PN-Phase-PV (|Fx|) + L2-LR (90f)", slice(0, 90), "l2_lr", False),
+        ("PN-Phase-PV (|Fx|) + RF (90f)", slice(0, 90), "rf", False),
         ("PN-Phase-PV (|Fx|) + W-Score LR (90f)", slice(0, 90), "l2_lr", True),
         ("Fz + Fy Only + RBF-SVM (60f)", slice(30, 90), "rbf_svm", False),
         ("Single-Axis |Fx| + L2-LR (30f)", slice(0, 30), "l2_lr", False),
