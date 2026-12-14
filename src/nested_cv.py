@@ -1,9 +1,9 @@
-"""Strict Inner-Fold Nested Cross-Validation, Normative W-Scores, Calibration & DCA.
+"""Inner-Fold Nested Cross-Validation, Normative W-Scores, Calibration & DCA.
 
-Zero data leakage by design:
+Leakage-free nested validation:
   - Median imputation, z-score standardization, HC-normative Ridge W-Score regression (Eq. 5),
     hyperparameter tuning (inner 3-fold log-loss), and 90%/80%-specificity threshold selection
-    are all fit exclusively inside each outer training fold.
+    are all fit inside each outer training fold.
 """
 from __future__ import annotations
 
@@ -101,11 +101,23 @@ def _build_estimator(model_type: str, params: Dict[str, object], seed: int):
         return SVC(C=float(params["C"]), kernel="rbf", gamma="scale", probability=True, random_state=seed)
     if model_type == "rf":
         return RandomForestClassifier(
-            n_estimators=int(params.get("n_estimators", 200)),
+            n_estimators=int(params.get("n_estimators", 300)),
             max_depth=params["max_depth"],
             min_samples_leaf=int(params["min_samples_leaf"]),
             random_state=seed,
             n_jobs=1,
+        )
+    if model_type == "lgbm":
+        from lightgbm import LGBMClassifier
+        return LGBMClassifier(
+            num_leaves=int(params["num_leaves"]),
+            learning_rate=float(params["learning_rate"]),
+            reg_lambda=float(params["reg_lambda"]),
+            min_child_samples=int(params.get("min_child_samples", 8)),
+            n_estimators=int(params.get("n_estimators", 150)),
+            random_state=seed,
+            n_jobs=1,
+            verbose=-1,
         )
     raise ValueError(f"Unsupported model_type: {model_type}")
 
@@ -121,6 +133,12 @@ def _param_grid(model_type: str) -> List[Dict[str, object]]:
             {"max_depth": 6, "min_samples_leaf": 2},
             {"max_depth": 10, "min_samples_leaf": 1},
             {"max_depth": None, "min_samples_leaf": 3},
+        ]
+    if model_type == "lgbm":
+        return [
+            {"num_leaves": 7, "learning_rate": 0.05, "reg_lambda": 1.0},
+            {"num_leaves": 15, "learning_rate": 0.03, "reg_lambda": 5.0},
+            {"num_leaves": 7, "learning_rate": 0.03, "reg_lambda": 10.0},
         ]
     raise ValueError(f"Unsupported model_type: {model_type}")
 

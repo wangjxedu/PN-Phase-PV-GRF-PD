@@ -102,8 +102,8 @@ def extract_pn_phase_pv(
         "R": {"fx": [], "fy": [], "fz": []},
     }
     side_scalars: Dict[str, Dict[str, List[float]]] = {
-        "L": {"dur": [], "fz_p1": [], "fz_p2": [], "fz_imp": [], "fy_brk": [], "fy_prp": []},
-        "R": {"dur": [], "fz_p1": [], "fz_p2": [], "fz_imp": [], "fy_brk": [], "fy_prp": []},
+        "L": {"dur": [], "fz_p1": [], "fz_p2": [], "fz_imp": []},
+        "R": {"dur": [], "fz_p1": [], "fz_p2": [], "fz_imp": []},
     }
 
     for st in steps:
@@ -130,14 +130,12 @@ def extract_pn_phase_pv(
         side_bins[side]["fy"].append(fy_aligned.reshape(n_bins, -1).mean(axis=1))
         side_bins[side]["fz"].append(fz.reshape(n_bins, -1).mean(axis=1))
 
-        # Classical scalars for OLS biomechanical audit
+        # Classical scalars for OLS biomechanical analysis
         dur_s = float(st["dur_s"])
         side_scalars[side]["dur"].append(dur_s)
         side_scalars[side]["fz_p1"].append(float(np.max(fz[:68])))
         side_scalars[side]["fz_p2"].append(float(np.max(fz[82:])))
         side_scalars[side]["fz_imp"].append(float(np.trapz(fz, dx=1.0 / max(1, len(fz) - 1)) * dur_s))
-        side_scalars[side]["fy_brk"].append(float(np.min(fy_aligned[:75])))
-        side_scalars[side]["fy_prp"].append(float(np.max(fy_aligned[75:])))
 
     active_sides = [s for s in ("L", "R") if len(side_bins[s]["fx"]) > 0]
 
@@ -160,8 +158,8 @@ def extract_pn_phase_pv(
     # Eq. 4: 90-feature vector (per-plate Median & IQR averaged equally across L/R plate channels)
     feat_90 = np.concatenate([fx_med, fx_iqr, fy_med, fy_iqr, fz_med, fz_iqr])
 
-    # Table V direction-order-independent biomechanical summaries (exact bin slices)
-    # Early = bins 0-1 (0-13.3%), Mid = bins 3-11 (20-80%), Late = bins 13-14 (86.7-100%)
+    # Table III direction-order-independent biomechanical summaries (exact bin slices)
+    # 1-indexed bins: Early = 1-2 (0-13.3%), Mid = 4-12 (20-80%), Late = 14-15 (86.7-100%)
     mid_med = float(np.mean(fx_med[3:12]))
     late_med = float(np.mean(fx_med[13:15]))
     early_med = float(np.mean(fx_med[0:2]))

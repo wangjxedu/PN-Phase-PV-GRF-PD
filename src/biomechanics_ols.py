@@ -1,4 +1,4 @@
-"""Multivariable Biomechanical OLS Audit with Independent BH-FDR (Eq. 6, Table V).
+"""Multivariable Biomechanical OLS Analysis with Independent BH-FDR (Eq. 6, Table III).
 
 Models each candidate GRF feature y_i as:
     y_i = b0 + b_PD * I(PD_i) + b1*Age_i + b2*Sex_i + b3*I(Rate_2000,i) + b4*Dur_i + b5*Cad_i + eps_i
@@ -42,7 +42,13 @@ def run_multivariable_ols_audit(
 ) -> pd.DataFrame:
     """Run unadjusted Mann-Whitney and covariate-adjusted OLS with separate BH-FDR."""
     g = df[group_col].to_numpy(dtype=float)
-    cov = df[list(covariate_cols)].to_numpy(dtype=float)
+    cov = df[list(covariate_cols)].to_numpy(dtype=float).copy()
+    # Impute any missing covariate values (e.g., sparse expanded-cohort cadence) via column medians
+    for j in range(cov.shape[1]):
+        nan_mask = ~np.isfinite(cov[:, j])
+        if np.any(nan_mask):
+            finite_vals = cov[~nan_mask, j]
+            cov[nan_mask, j] = float(np.median(finite_vals)) if len(finite_vals) > 0 else 0.0
     X_design = np.column_stack([np.ones(len(df)), g, cov])
 
     rows = []
