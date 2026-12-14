@@ -61,7 +61,7 @@ The smoke test verifies:
 
 This study was approved by the Medical Ethics Committee of the First Affiliated Hospital of Henan University of Science and Technology (**Project No. 2023-03-K0029; Ref. No. 2023-469; approved June 8, 2023**) and conducted in accordance with the Declaration of Helsinki with written informed consent.
 
-To protect patient privacy, **no raw clinical force-plate recordings, subject-level waveforms, or clinical registry tables are included in this repository**. Qualified academic researchers may submit controlled-access requests to the corresponding author (`wangjxedu@163.com`), subject to institutional data-custodian and Ethics Committee approval (No. 2023-03-K0029) and a formal data-use agreement.
+To protect patient privacy, **no raw clinical force-plate recordings, subject-level waveforms, or clinical registry tables are included in this repository**. Qualified academic researchers may submit controlled-access requests to the corresponding author (`wangjx@lit.edu.cn`), subject to institutional data-custodian and Ethics Committee approval (No. 2023-03-K0029) and a formal data-use agreement.
 
 ---
 
