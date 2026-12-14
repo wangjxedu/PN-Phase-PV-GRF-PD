@@ -37,16 +37,13 @@ def run_multivariable_ols_audit(
     feature_cols: List[str],
     group_col: str = "is_pd",
     covariate_cols: List[str] = ("age", "sex", "rate_2000", "dur_s", "cadence"),
-    n_boot: int = 1000,
+    n_boot: int = 2000,
     seed: int = 42,
 ) -> pd.DataFrame:
     """Run unadjusted Mann-Whitney and covariate-adjusted OLS with separate BH-FDR."""
-    rng = np.random.default_rng(seed)
     g = df[group_col].to_numpy(dtype=float)
     cov = df[list(covariate_cols)].to_numpy(dtype=float)
-    # Standardize continuous covariates for numerical stability
-    cov_s = (cov - np.mean(cov, axis=0)) / np.maximum(np.std(cov, axis=0), 1e-8)
-    X_design = np.column_stack([np.ones(len(df)), g, cov_s])
+    X_design = np.column_stack([np.ones(len(df)), g, cov])
 
     rows = []
     n = len(df)
@@ -56,24 +53,27 @@ def run_multivariable_ols_audit(
         y_pd = y[g == 1]
         _, p_mw = mannwhitneyu(y_pd, y_hc, alternative="two-sided")
 
-        y_std = (y - np.mean(y)) / max(1e-8, float(np.std(y, ddof=1)))
-        beta = _ols_beta_pd(y_std, X_design)
+        sd = max(1e-8, float(np.std(y, ddof=0)))
+        beta = _ols_beta_pd(y, X_design) / sd
 
+        rng = np.random.default_rng(seed)
         boot_betas = np.empty(n_boot, dtype=float)
         for b in range(n_boot):
-            idx = rng.integers(0, n, size=n)
-            boot_betas[b] = _ols_beta_pd(y_std[idx], X_design[idx])
+            idx = rng.choice(n, n, replace=True)
+            boot_betas[b] = _ols_beta_pd(y[idx], X_design[idx]) / sd
         ci_lo, ci_hi = np.percentile(boot_betas, [2.5, 97.5])
-        # Two-sided bootstrap p-value
-        p_ols = float(2.0 * min(np.mean(boot_betas >= 0.0), np.mean(boot_betas <= 0.0)))
-        p_ols = max(p_ols, 1.0 / (n_boot + 1))
+        # Two-sided bootstrap p-value matching formal OLS audit
+        p_ols = float(max(2.0 * min(np.mean(boot_betas >= 0.0), np.mean(boot_betas <= 0.0)), 1.0 / n_boot))
 
+        hc_mean = float(np.mean(y_hc))
+        pd_mean = float(np.mean(y_pd))
+        ratio = float(pd_mean / hc_mean) if abs(hc_mean) > 1e-6 else float("nan")
         rows.append(
             {
                 "feature": col,
-                "hc_mean": float(np.mean(y_hc)),
-                "pd_mean": float(np.mean(y_pd)),
-                "ratio_pd_hc": float(np.mean(y_pd) / max(1e-8, float(np.mean(y_hc)))),
+                "hc_mean": hc_mean,
+                "pd_mean": pd_mean,
+                "ratio_pd_hc": ratio,
                 "p_mw": float(p_mw),
                 "beta_pd_sd": beta,
                 "ci_lo": float(ci_lo),

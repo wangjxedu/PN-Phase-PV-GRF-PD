@@ -118,7 +118,7 @@ def extract_pn_phase_pv(
         side_scalars[side]["dur"].append(dur_s)
         side_scalars[side]["fz_p1"].append(float(np.max(fz[:68])))
         side_scalars[side]["fz_p2"].append(float(np.max(fz[82:])))
-        side_scalars[side]["fz_imp"].append(float(np.mean(fz) * dur_s))
+        side_scalars[side]["fz_imp"].append(float(np.trapz(fz, dx=1.0 / max(1, len(fz) - 1)) * dur_s))
         side_scalars[side]["fy_brk"].append(float(np.min(fy_aligned[:75])))
         side_scalars[side]["fy_prp"].append(float(np.max(fy_aligned[75:])))
 
